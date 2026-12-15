@@ -2,6 +2,23 @@
 (() => {
  async function cycle({store,uid,epoch,current,readOnly=false,openTransport,events={}}){
   const status=events.status||(()=>{}),describe=events.conflict||(()=>{}),review=events.review||(()=>{}),notify=events.pulled||(()=>{}),retry=events.retry||(()=>{}),resetRetry=events.resetRetry||(()=>{});
+ let notified=false;
+ async function publish(){notified=(await notify())!==false;}
+ async function confirmed(snapshot){
+   const revision=snapshot.meta.revision;
+   const rendered=await events.checked?.(revision,notified);
+   if(!current(epoch,uid))return;
+   if(rendered===false){status('No se pudo actualizar la vista de hábitos.');return;}
+   const latest=await store.sync.snapshot();
+   if(!current(epoch,uid))return;
+   const m=latest.meta;
+   if(m.conflict){describe(latest);return;}
+   if(m.revision!==revision||m.pending||m.dirty||m.review||m.pendingRecovery||m.needsCanonical){
+     status('Cambios pendientes de comprobar.');return;
+   }
+   const time=new Date().toTimeString().slice(0,8);
+   status('Sincronizado · Última revisión comprobada: '+revision+' · '+time);
+ }
  function checkError(error){if(error){const e=Error('No se pudo confirmar la sincronización.');e.code=error.code;throw e;}}
  async function remote(uid,transport){const result=await transport.from('mpd_habit_state').select('revision,payload').eq('user_id',uid).maybeSingle();checkError(result.error);const value=result.data??{revision:0,payload:null};if(!Number.isSafeInteger(value.revision)||value.revision<0)throw Error('Revisión remota inválida.');if(value.payload)store.validateHabits(value.payload);return value;}
    let snapshot=await store.sync.snapshot();if(!current(epoch,uid))return;
@@ -17,7 +34,7 @@
     if(!Number.isSafeInteger(revision)||revision<0)throw Error('Revisión remota inválida.');
     if(revision===snapshot.meta.revision && !snapshot.meta.conflict) {
       describe(snapshot);
-      status('Sincronizado · Hábitos, historial y objetivo confirmados en tu cuenta.');
+      await confirmed(snapshot);
       resetRetry();
       return;
     }
@@ -33,7 +50,7 @@
     if(!server.payload){status('TEST de solo lectura. La cuenta aún no tiene copia remota.');return;}
     const pulled=await store.sync.pull(server);if(!current(epoch,uid))return;
     if(pulled==='conflict'){describe(await store.sync.snapshot());return;}
-    if(pulled==='downloaded')notify();
+    if(pulled==='downloaded')await publish();
     status('TEST de solo lectura. Hábitos, historial y objetivo consultados. Los cambios permanecen locales.');
     resetRetry();return;
    }
@@ -49,11 +66,11 @@
    }
 
    // Una operación pendiente se reintenta intacta antes de cualquier descarga.
-   if(!snapshot.meta.pending){const server=await remote(uid,transport);if(!current(epoch,uid))return;const pulled=await store.sync.pull(server);if(!current(epoch,uid))return;if(pulled==='conflict'){describe(await store.sync.snapshot());return;}if(pulled==='downloaded')notify();}
+   if(!snapshot.meta.pending){const server=await remote(uid,transport);if(!current(epoch,uid))return;const pulled=await store.sync.pull(server);if(!current(epoch,uid))return;if(pulled==='conflict'){describe(await store.sync.snapshot());return;}if(pulled==='downloaded')await publish();}
    snapshot=await store.sync.snapshot();if(!current(epoch,uid))return;
    if (!snapshot.meta.pending && !snapshot.meta.dirty) {
     describe(snapshot);
-    status('Sincronizado · Hábitos, historial y objetivo confirmados en tu cuenta.');
+    await confirmed(snapshot);
     resetRetry();
     return;
    }
@@ -65,12 +82,16 @@
     if(response.data?.status==='restore_required'){status('No se ha enviado: hay hábitos o fechas eliminados. Usa recuperación de versiones para restaurarlos explícitamente.');return;}
     if(response.data?.status==='conflict'){const server={revision:response.data.revision,payload:response.data.payload};if(!server.payload||!Number.isSafeInteger(server.revision))throw Error('Conflicto remoto inválido.');store.validateHabits(server.payload);await store.sync.conflict(server);describe(await store.sync.snapshot());return;}
     if(response.data?.status!=='applied'||!Number.isSafeInteger(response.data.revision)||response.data.revision!==operation.base+1)throw Error('El servidor no confirmó la operación.');
-    await store.sync.ack(operation.id,response.data.revision,response.data.payload);if(current(epoch,uid)&&response.data.payload)notify();
+    await store.sync.ack(operation.id,response.data.revision,response.data.payload);if(current(epoch,uid)&&response.data.payload)await publish();
    }
    if(!current(epoch,uid))return;
-   const server=await remote(uid,transport);if(!current(epoch,uid))return;const pulled=await store.sync.pull(server);if(!current(epoch,uid))return;if(pulled==='downloaded')notify();
+   const server=await remote(uid,transport);if(!current(epoch,uid))return;const pulled=await store.sync.pull(server);if(!current(epoch,uid))return;if(pulled==='downloaded')await publish();
    snapshot=await store.sync.snapshot();if(!current(epoch,uid))return;describe(snapshot);
-   if(!snapshot.meta.conflict)status(snapshot.meta.dirty||snapshot.meta.pending?'Guardado localmente · Pendiente de sincronizar.':'Sincronizado · Hábitos, historial y objetivo confirmados en tu cuenta.');resetRetry();
+   if(!snapshot.meta.conflict){
+     if(snapshot.meta.dirty||snapshot.meta.pending)status('Guardado localmente · Pendiente de sincronizar.');
+     else await confirmed(snapshot);
+   }
+   resetRetry();
  }
  window.MPDSyncEngine=Object.freeze({cycle});
 })();
