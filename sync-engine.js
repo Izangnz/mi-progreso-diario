@@ -24,9 +24,27 @@
    if(current(epoch,uid))events.record?.('Lectura completa',value.revision);
    return value;}
    let snapshot=await store.sync.snapshot();if(!current(epoch,uid))return;
-   if(snapshot.meta.conflict && (snapshot.meta.conflict.sameRevision || snapshot.meta.dirty || snapshot.meta.pending ||
-       snapshot.meta.pendingRecovery || snapshot.meta.review || readOnly)){describe(snapshot);return;}
+   const conflict=snapshot.meta.conflict;
+   if(conflict)describe(snapshot);
+   if(conflict && readOnly)return;
    const transport=await openTransport();if(!current(epoch,uid))return;
+   if(conflict){
+     // Solo actualizar la referencia. Nunca aplicar ni reenviar la cola en conflicto.
+     if(!verifyContent){
+       const result=await transport.from('mpd_habit_state').select('revision').eq('user_id',uid).maybeSingle();
+       if(!current(epoch,uid))return;
+       checkError(result.error);
+       const revision=result.data?.revision;
+       if(!Number.isSafeInteger(revision)||revision<conflict.revision)throw Error('Revisión no verificable.');
+       events.record?.('Revisión remota',revision);
+       if(revision===conflict.revision){resetRetry();return;}
+     }
+     const latest=await remote(uid,transport);if(!current(epoch,uid))return;
+     await store.sync.refreshConflict(latest);if(!current(epoch,uid))return;
+     snapshot=await store.sync.snapshot();
+     if(current(epoch,uid))describe(snapshot);
+     resetRetry();return;
+   }
    if (!verifyContent && !readOnly && !snapshot.meta.pending && !snapshot.meta.pendingRecovery && !snapshot.meta.review &&
        !snapshot.meta.dirty && !snapshot.meta.needsCanonical && snapshot.meta.revision !== null) {
     const result=await transport.from('mpd_habit_state').select('revision').eq('user_id',uid).maybeSingle();

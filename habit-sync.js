@@ -34,7 +34,7 @@
    if(navigator.onLine===false && message.startsWith('Sincronizado'))message=disconnected;
    $('sync-status').textContent=message;const summary=$('cloud-sync-summary');if(!summary)return;
    const ok=message.startsWith('Sincronizado');
-   const label=ok?'Sincronizado':message.includes('Conflicto')?'Conflicto · Configuración':
+   const label=ok?'Sincronizado':displayed||message.includes('Conflicto')?'Conflicto · Configuración':
      navigator.onLine===false?'Sin conexión':!store.owner()?'Solo en este dispositivo':
      message.includes('desactivada')?'Cloud desactivada':
      message.includes('Pendiente de sincronizar…')?'Cambios pendientes':
@@ -44,7 +44,36 @@
    if(summary.textContent!==label)summary.textContent=label;};
  const current=(epoch,uid)=>epoch===store.epoch() && uid===store.owner();
  function checkError(error){if(error){const e=Error('No se pudo confirmar la sincronización.');e.code=error.code;throw e;}}
- function describe(snapshot){const conflict=snapshot.meta.conflict;$('sync-conflict').hidden=!conflict;if(conflict){$('sync-conflict-summary').textContent=`Local: ${snapshot.data?.habits?.length||0} hábitos, ${Object.keys(snapshot.data?.history||{}).length} días. Remota: ${conflict.payload?.habits?.length||0} hábitos, ${Object.keys(conflict.payload?.history||{}).length} días. Revisión remota ${conflict.revision}.`;status('Guardado localmente. Conflicto pendiente de resolver.');}}
+ let displayed=null;
+ function clearConsent(){
+   $('sync-consent').checked=false;
+   $('sync-accept').disabled=true;
+ }
+ function describe(snapshot){
+   const {data,meta}=snapshot,conflict=meta.conflict;
+   $('sync-conflict').hidden=!conflict;
+   if(!conflict){displayed=null;clearConsent();return;}
+   if(store.sync.sameCopy(displayed,snapshot)){status('Guardado localmente. Conflicto pendiente de resolver.');return;}
+   clearConsent();
+   displayed=snapshot;
+   const summary=d=>(d?.habits?.length||0)+' hábitos, '+Object.keys(d?.history||{}).length+' días';
+   $('sync-conflict-summary').textContent='Local: '+summary(data)+'. Copia remota guardada: '+
+     summary(conflict.payload)+'. Revisión '+conflict.revision+'.'+
+     (meta.conflictOrigin?' Conflicto inicial en revisión '+meta.conflictOrigin.revision+'.':'');
+   const plan=store.sync.mergeDays(snapshot);
+   $('sync-merge').disabled=!plan;
+   const left=data?.history||{},right=conflict.payload?.history||{};
+   const unique=(a,b)=>Object.keys(a).filter(day=>!Object.hasOwn(b,day)).sort().join(', ')||'ninguno';
+   const different=Object.keys(left).filter(day=>right[day]&&!store.sync.sameCopy(left[day],right[day]));
+   $('sync-plan').textContent=plan?
+     'Coinciden los hábitos, el objetivo y los días comunes. Días exclusivos locales: '+(plan.added.join(', ')||'ninguno')+
+     '. Días exclusivos remotos: '+(plan.kept.join(', ')||'ninguno')+'. Se conservarán todos.':
+     'Revisión necesaria. Días solo locales: '+unique(left,right)+'. Días solo remotos: '+unique(right,left)+
+     '. Días comunes distintos: '+different.length+'.'+
+     (meta.pending||meta.pendingRecovery||meta.review?' Hay una operación pendiente.':'')+
+     ' Exporta las copias antes de elegir.';
+   status('Guardado localmente. Conflicto pendiente de resolver.');
+ }
  async function remote(uid,transport){const result=await transport.from('mpd_habit_state').select('revision,payload').eq('user_id',uid).maybeSingle();checkError(result.error);const value=result.data??{revision:0,payload:null};if(!Number.isSafeInteger(value.revision)||value.revision<0)throw Error('Revisión remota inválida.');if(value.payload)store.validateHabits(value.payload);return value;}
  async function run(force=false){
   if(!CLOUD_ENABLED){status('Guardado localmente. Sincronización Cloud desactivada.');return;}
@@ -55,7 +84,7 @@
   if(Date.now()<retryAt)return;
   running=true;queued=false;$('sync-panel').setAttribute('aria-busy','true');
   try{
-   await window.MPDSyncEngine.cycle({verifyContent:force||lastChecked===null,store,uid,epoch,current,openTransport:()=>window.MPDHabitTransport.open(client,{epoch,uid}),events:{record,status,conflict:describe,checked,pulled,review:response=>{$('sync-review').hidden=false;const missing=response.missing||{};$('sync-review-summary').textContent=`Revisa ${(missing.habits||[]).length} hábitos, ${(missing.history_days||[]).length} días y ${(missing.history_entries||[]).length} entradas; Supabase no ha aplicado la eliminación.`;},retry:delay=>{retryAt=Date.now()+delay;},resetRetry:()=>{backoff=0;retryAt=0;}}});
+   await window.MPDSyncEngine.cycle({verifyContent:force||(lastChecked===null&&!displayed),store,uid,epoch,current,openTransport:()=>window.MPDHabitTransport.open(client,{epoch,uid}),events:{record,status,conflict:describe,checked,pulled,review:response=>{$('sync-review').hidden=false;const missing=response.missing||{};$('sync-review-summary').textContent=`Revisa ${(missing.habits||[]).length} hábitos, ${(missing.history_days||[]).length} días y ${(missing.history_entries||[]).length} entradas; Supabase no ha aplicado la eliminación.`;},retry:delay=>{retryAt=Date.now()+delay;},resetRetry:()=>{backoff=0;retryAt=0;}}});
   }catch(error){if(!current(epoch,uid))return;if(error.code==='MPD_PILOT_DISABLED'){retryAt=Date.now()+30000;status('Guardado en este dispositivo. Cloud Sync aún no está habilitado para esta cuenta.');return;}record('Último error',/^([A-Z0-9]{5,12})$/.test(error.code)?error.code:'sin confirmar');const schemaMissing=['PGRST202','PGRST205','42P01'].includes(error.code);backoff=Math.min(backoff?backoff*2:5000,60000);retryAt=Date.now()+backoff;status(schemaMissing?'Guardado localmente · Pendiente: SQL no disponible. Se reintentará automáticamente.':'Guardado localmente · Pendiente de sincronizar. Revisa conexión o sesión y vuelve a intentarlo.');}
   finally{running=false;$('sync-panel').setAttribute('aria-busy','false');if(queued){const forceAgain=queuedForce;queued=false;queuedForce=false;queueMicrotask(()=>run(forceAgain));}}
  }
@@ -66,10 +95,39 @@
  $('sync-retry').addEventListener('click',()=>run(true));
  $('sync-consent').addEventListener('change',()=>{$('sync-accept').disabled=!$('sync-consent').checked;});
  function download(value){const url=URL.createObjectURL(new Blob([JSON.stringify(value,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='progressmate-conflicto.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
- $('sync-export').addEventListener('click',async()=>{try{const token=store.epoch(),snapshot=await store.sync.snapshot();if(token!==store.epoch())return;download({local:snapshot.data,pending:snapshot.meta.pending,remote:snapshot.meta.conflict?.payload,revision:snapshot.meta.conflict?.revision});}catch{status('No se pudo exportar. Los datos permanecen en este dispositivo.');}});
- $('sync-accept').addEventListener('click',async()=>{if(!CLOUD_ENABLED||running||!$('sync-consent').checked)return;const epoch=store.epoch(),uid=store.owner();running=true;$('sync-accept').disabled=true;try{if(!client||navigator.onLine===false)throw Error();await store.sync.backup();if(!current(epoch,uid))return;const transport=await window.MPDHabitTransport.open(client,{epoch,uid});if(!current(epoch,uid))return;const expected=(await store.sync.snapshot()).meta.conflict?.revision;if(!current(epoch,uid))return;const latest=await remote(uid,transport);if(!current(epoch,uid))return;if(latest.revision!==expected){await store.sync.conflict(latest);describe(await store.sync.snapshot());$('sync-consent').checked=false;status('La versión remota cambió. Revisa el resumen y confirma de nuevo.');return;}await store.sync.conflict(latest);if(!current(epoch,uid))return;await store.sync.acceptRemote();if(!current(epoch,uid))return;$('sync-conflict').hidden=true;$('sync-consent').checked=false;if(!await pulled()||!current(epoch,uid))return;status('Versión remota conservada. Cambios locales archivados; puedes exportarlos desde Mi perfil.');}catch{if(current(epoch,uid))status('No se pudo resolver el conflicto. Ambas versiones se conservan.');}finally{running=false;}});
+ $('sync-export').addEventListener('click',async()=>{try{const token=store.epoch(),snapshot=await store.sync.snapshot();if(token!==store.epoch())return;download({local:snapshot.data,localRevision:snapshot.meta.revision,original:snapshot.meta.conflictOrigin,pending:snapshot.meta.pending,pendingRecovery:snapshot.meta.pendingRecovery,intent:snapshot.meta.intent,review:snapshot.meta.review,remote:snapshot.meta.conflict?.payload,revision:snapshot.meta.conflict?.revision});}catch{status('No se pudo exportar. Los datos permanecen en este dispositivo.');}});
+ async function resolve(merge){
+   if(!CLOUD_ENABLED||running||!displayed||(!merge&&!$('sync-consent').checked))return;
+   const epoch=store.epoch(),uid=store.owner(),expected=displayed;
+   running=true;clearConsent();
+   try{
+     if(!client||navigator.onLine===false)throw Error();
+     await store.sync.backup();if(!current(epoch,uid))return;
+     const transport=await window.MPDHabitTransport.open(client,{epoch,uid});
+     if(!current(epoch,uid))return;
+     const latest=await remote(uid,transport);if(!current(epoch,uid))return;
+     await store.sync.refreshConflict(latest);if(!current(epoch,uid))return;
+     const fresh=await store.sync.snapshot();if(!current(epoch,uid))return;
+     if(!store.sync.sameCopy(expected,fresh)){
+       describe(fresh);
+       status('Las copias han cambiado. Revisa el resumen antes de confirmar.');return;
+     }
+     await store.sync.resolveConflict(expected,latest,merge);if(!current(epoch,uid))return;
+     displayed=null;$('sync-conflict').hidden=true;
+     status('Copias archivadas. Pendiente de comprobación.');
+     queued=true;queuedForce=true;
+     if(!await pulled()&&current(epoch,uid))status('No se pudo actualizar la vista de hábitos.');
+   }catch{
+     if(current(epoch,uid))status('No se pudo confirmar la resolución. Revisa la conexión y las copias guardadas.');
+   }finally{
+     running=false;
+     if(queued){const force=queuedForce;queued=false;queuedForce=false;queueMicrotask(()=>run(force));}
+   }
+ }
+ $('sync-accept').addEventListener('click',()=>resolve(false));
+ $('sync-merge').addEventListener('click',()=>resolve(true));
  window.addEventListener('offline',()=>{if(CLOUD_ENABLED&&store.owner()&&$('sync-status').textContent.startsWith('Sincronizado'))status(disconnected);});
- window.addEventListener('mpd-owner-lock',()=>{lastChecked=null;trace.clear();$('sync-trace').textContent='Sin actividad';$('sync-version').replaceChildren();$('sync-restore-consent').checked=false;$('sync-review').hidden=true;$('sync-review-summary').textContent='';$('sync-review-consent').checked=false;$('sync-review-accept').disabled=true;$('sync-conflict').hidden=true;$('sync-conflict-summary').textContent='';$('sync-consent').checked=false;$('sync-accept').disabled=true;status('Datos anteriores ocultos. Comprobando cuenta…');retryAt=0;});
+ window.addEventListener('mpd-owner-lock',()=>{lastChecked=null;displayed=null;$('sync-plan').textContent='';$('sync-merge').disabled=true;trace.clear();$('sync-trace').textContent='Sin actividad';$('sync-version').replaceChildren();$('sync-restore-consent').checked=false;$('sync-review').hidden=true;$('sync-review-summary').textContent='';$('sync-review-consent').checked=false;$('sync-review-accept').disabled=true;$('sync-conflict').hidden=true;$('sync-conflict-summary').textContent='';$('sync-consent').checked=false;$('sync-accept').disabled=true;status('Datos anteriores ocultos. Comprobando cuenta…');retryAt=0;});
  let wakeTimer;
  function wake(){
    clearTimeout(wakeTimer);

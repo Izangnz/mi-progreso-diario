@@ -96,8 +96,47 @@
         local.history[day].habits.length || day !== local.day), 'deletedHistoryDays') ||
       !covered(removed.history_entries, 'deletedHistoryEntries');
   }
+  const sameCopy=(a,b)=>documentSignature(a)===documentSignature(b);
+  function mergeDays({data,meta}){
+    const remote=meta.conflict?.payload;
+    if(!data||!remote||meta.pending||meta.pendingRecovery||meta.review||meta.needsCanonical||
+       !sameCopy(meta.intent??blankIntent(),blankIntent()))return null;
+    validateHabits(data);validateHabits(remote);
+    const fields=({history,...rest})=>{
+      for(const field of habitFields)rest[field]??=[];
+      return rest;
+    };
+    if(!sameCopy(fields(data),fields(remote)))return null;
+    const merged=structuredClone(remote),added=[],kept=[];
+    for(const day of new Set([...Object.keys(data.history),...Object.keys(remote.history)])){
+      const left=data.history[day],right=remote.history[day];
+      if(left && right){if(!sameCopy(left,right))return null;continue;}
+      if(day>=data.day || (remote.deletedHistoryDays||[]).includes(day) ||
+         (remote.deletedHistoryEntries||[]).some(entry=>entry.startsWith(day+'|')))return null;
+      if(left){added.push(day);merged.history[day]=left;}else kept.push(day);
+    }
+    return {merged,added,kept};
+  }
+  function updateReference(meta,remote){
+    if(!Number.isSafeInteger(remote?.revision)||remote.revision<1||
+       remote.revision<Math.max(meta.revision??0,meta.conflict?.revision??0))throw Error('Revisión no válida');
+    validateHabits(remote.payload);
+    if(meta.conflict?.revision===remote.revision){
+      if(!sameCopy(meta.conflict.payload,remote.payload))throw Error('Contenido remoto incoherente');
+      return false;
+    }
+    if(meta.conflict)meta.conflictOrigin??=meta.conflict;
+    meta.conflict=remote;
+    return true;
+  }
   const sync={
     backup:verifiedBackup,
+    mergeDays,
+    sameCopy,
+    refreshConflict:remote=>bundle(({store,uid,meta,done})=>{
+      if(meta.conflict && updateReference(meta,remote))store.put(meta,key(uid,'sync'));
+      done(true);
+    }),
     diffIntent,
     snapshot:()=>bundle(({data,meta,done})=>done({data,meta})),
     freeze:()=>bundle(({store,uid,data,meta,done})=>{if(meta.conflict||meta.revision===null){done(null);return;}if(!meta.pending&&meta.dirty&&data){meta.pending={id:crypto.randomUUID(),base:meta.revision,payload:structuredClone(data),intent:structuredClone(meta.intent||blankIntent()),protocol:2};meta.intent=blankIntent();meta.dirty=false;store.put(meta,key(uid,'sync'));}done(meta.pending);}),
@@ -105,6 +144,10 @@
       if(!remote||!Number.isSafeInteger(remote.revision)||remote.revision<0||(remote.revision===0&&remote.payload!==null)||(remote.revision>0&&!remote.payload))throw Error('Estado remoto incoherente; se conservan datos y revisión locales.');
       if(meta.revision!==null&&remote.revision<meta.revision)throw Error('La revisión remota retrocedió; no se acepta la descarga.');
       if(remote.payload)validateHabits(remote.payload);
+      if(meta.conflict){
+        if(updateReference(meta,remote))store.put(meta,key(uid,'sync'));
+        done('conflict');return;
+      }
       if(meta.pending){done('pending');return;}
       if(meta.revision===remote.revision){
         if(meta.needsCanonical&&remote.payload){validateHabits(remote.payload);if(meta.expectedCore&&contentSignature(remote.payload)!==meta.expectedCore)throw Error('La confirmación remota no coincide con los cambios enviados. Los datos locales se conservan.');if(!meta.dirty)store.put(remote.payload,key(uid,'habits'));else if(data){for(const field of ['deletedHabitIds','deletedHistoryDays','deletedHistoryEntries','importedLegacyHashes'])data[field]=[...new Set([...(data[field]||[]),...(remote.payload[field]||[])])];store.put(data,key(uid,'habits'));}meta.needsCanonical=false;meta.expectedCore=null;store.put(meta,key(uid,'sync'));done('downloaded');return;}
@@ -115,21 +158,6 @@
           store.put(meta,key(uid,'sync'));done('conflict');return;
         }
         done('same');return;
-      }
-      if (meta.conflict) {
-        // Una revisión posterior no resuelve automáticamente un conflicto real.
-        // Solo se reabre el falso positivo de v0.21.0 que ya llevaba marcas
-        // de borrado comprobables y nunca tuvo una operación local pendiente.
-        const prior = meta.conflict.payload;
-        const previousRemoval = data && prior ? diffIntent(data, prior) : null;
-        const hasDeletionProof = previousRemoval && (
-          previousRemoval.habits.some(id=>(prior.deletedHabitIds || []).includes(id)) ||
-          previousRemoval.history_days.some(day=>(prior.deletedHistoryDays || []).includes(day)) ||
-          previousRemoval.history_entries.some(id=>(prior.deletedHistoryEntries || []).includes(id)));
-        const legacyDeletion = hasDeletionProof && meta.revision !== null &&
-          !meta.dirty && !meta.existing && !meta.pendingRecovery && !meta.review &&
-          prior.weeklyGoal === data.weeklyGoal && !hasUnconfirmedRemoval(data, prior);
-        if (!legacyDeletion) { done('conflict'); return; }
       }
       // Las marcas del servidor acreditan un borrado explícito. Los demás
       // cambios destructivos y cualquier edición local sin confirmar se revisan.
@@ -150,8 +178,30 @@
     finishRecovery:(id,remote)=>bundle(({store,uid,data,meta,done})=>{if(meta.pendingRecovery?.id!==id)throw Error('La recuperación no coincide con la operación pendiente.');validateHabits(remote.payload);meta.pendingRecovery=null;if(meta.dirty){meta.conflict=remote;store.put(meta,key(uid,'sync'));done('conflict');return;}if(data)store.put({kind:'before-recovery',habitsRaw:JSON.stringify(data),importedAt:new Date().toISOString()},key(uid,'archive:'+crypto.randomUUID()));store.put(remote.payload,key(uid,'habits'));meta.revision=remote.revision;meta.dirty=false;meta.needsCanonical=false;meta.intent=blankIntent();meta.review=null;store.put(meta,key(uid,'sync'));done('recovered');}),
     review:response=>bundle(({store,uid,meta,done})=>{meta.review=response;store.put(meta,key(uid,'sync'));done(true);}),
     confirmDeletionReview:()=>bundle(({store,uid,meta,done})=>{if(!meta.pending||!meta.review)throw Error('No hay una revisión de eliminaciones pendiente.');const previous=structuredClone(meta.pending);const intent=mergeIntent(meta.pending.intent,meta.review.missing||{});if(meta.review.status==='goal_clear_requires_confirmation')intent.clear_goal=true;const payload=structuredClone(meta.pending.payload);for(const [name,field] of [['habits','deletedHabitIds'],['history_days','deletedHistoryDays'],['history_entries','deletedHistoryEntries']])payload[field]=[...new Set([...(payload[field]||[]),...intent[name]])];meta.pending={id:crypto.randomUUID(),base:meta.pending.base,payload,intent,protocol:2};meta.review=null;store.put({kind:'confirmed-deletion-request',operation:previous,importedAt:new Date().toISOString()},key(uid,'archive:'+crypto.randomUUID()));store.put(meta,key(uid,'sync'));done(true);}),
-    conflict:remote=>bundle(({store,uid,meta,done})=>{meta.conflict=remote;store.put(meta,key(uid,'sync'));done(true);}),
-    acceptRemote:()=>bundle(({store,uid,data,meta,done})=>{if(!meta.conflict?.payload)throw Error('No hay versión remota disponible.');validateHabits(meta.conflict.payload);store.put({habitsRaw:JSON.stringify(data),sync:meta,importedAt:new Date().toISOString(),kind:'conflict-local-version'},key(uid,'archive:'+crypto.randomUUID()));store.put(meta.conflict.payload,key(uid,'habits'));meta.revision=meta.conflict.revision;meta.dirty=false;meta.existing=false;meta.pending=null;meta.conflict=null;meta.intent=blankIntent();meta.review=null;meta.pendingRecovery=null;meta.needsCanonical=false;store.put(meta,key(uid,'sync'));done(true);})
+    conflict:remote=>bundle(({store,uid,meta,done})=>{
+      if(updateReference(meta,remote))store.put(meta,key(uid,'sync'));
+      done(true);
+    }),
+    resolveConflict:(expected,latest,merge)=>bundle(({store,uid,data,meta,done})=>{
+      // Comparar y archivar dentro de la misma transacción, incluso con varias pestañas.
+      if(!meta.conflict || !sameCopy(expected,{data,meta}) ||
+         latest.revision!==meta.conflict.revision || !sameCopy(latest.payload,meta.conflict.payload))
+        throw Error('Las copias han cambiado');
+      const plan=merge?mergeDays({data,meta}):null;
+      if(merge&&!plan)throw Error('Revisión manual necesaria');
+      const value=validateHabits(plan?.merged??latest.payload);
+      const archive=(kind,doc,extra={})=>store.put({kind,habitsRaw:JSON.stringify(doc),...extra,
+        importedAt:new Date().toISOString()},key(uid,'archive:'+crypto.randomUUID()));
+      archive('conflict-local-version',data,{sync:meta});
+      archive('conflict-remote-version',latest.payload,{revision:latest.revision});
+      if(meta.conflictOrigin)archive('conflict-original-version',meta.conflictOrigin.payload,{revision:meta.conflictOrigin.revision});
+      store.put(value,key(uid,'habits'));
+      const dirty=Boolean(plan?.added.length);
+      Object.assign(meta,{revision:latest.revision,dirty,existing:dirty,pending:null,conflict:null,
+        intent:blankIntent(),review:null,pendingRecovery:null,needsCanonical:false,expectedCore:null});
+      delete meta.conflictOrigin;
+      store.put(meta,key(uid,'sync'));done(true);
+    })
   };
   async function writeProfile(raw,baseline){const uid=owner,token=epoch;if(!uid)throw Error('Inicia sesión para guardar tu perfil privado.');await transaction(['records'],'readwrite',(tx)=>{const store=tx.objectStore('records'),r=store.get(key(uid,'profile'));r.onsuccess=()=>{if(token!==epoch || (r.result??null)!==baseline){tx.abort();return;}store.put(raw,key(uid,'profile'));};});same(token);profileRaw=raw;}
   async function photo(operation,id,blob){const uid=owner,token=epoch;if(!uid)throw Error('Inicia sesión para guardar fotografías.');const result=await transaction(['photos'],operation==='get'?'readonly':'readwrite',(tx,done)=>{same(token);const s=tx.objectStore('photos'),k=key(uid,id);const r=operation==='get'?s.get(k):operation==='put'?s.put(blob,k):s.delete(k);r.onsuccess=()=>done(operation==='put'?id:r.result);});same(token);return result;}

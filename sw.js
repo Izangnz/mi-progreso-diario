@@ -1,5 +1,5 @@
 /* Candidata Cloud. El worker almacena solo recursos de la aplicación. */
-const VERSION = "0.21.5";
+const VERSION = "0.21.6";
 const CACHE_PREFIX = `mi-progreso-diario:${self.registration.scope}:`;
 const CACHE_NAME = CACHE_PREFIX + VERSION;
 const FILES = [
