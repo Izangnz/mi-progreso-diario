@@ -1,12 +1,12 @@
 /* Motor independiente de formularios, SDK Auth y DOM. El transporte se inyecta ya validado. */
 (() => {
- async function cycle({store,uid,epoch,current,readOnly=false,openTransport,events={}}){
+ async function cycle({store,uid,epoch,current,verifyContent=false,readOnly=false,openTransport,events={}}){
   const status=events.status||(()=>{}),describe=events.conflict||(()=>{}),review=events.review||(()=>{}),notify=events.pulled||(()=>{}),retry=events.retry||(()=>{}),resetRetry=events.resetRetry||(()=>{});
  let notified=false;
  async function publish(){notified=(await notify())!==false;}
  async function confirmed(snapshot){
    const revision=snapshot.meta.revision;
-   const rendered=await events.checked?.(revision,notified);
+   const rendered=await events.checked?.(revision,notified,snapshot.data);
    if(!current(epoch,uid))return;
    if(rendered===false){status('No se pudo actualizar la vista de hábitos.');return;}
    const latest=await store.sync.snapshot();
@@ -20,18 +20,21 @@
    status('Sincronizado · Última revisión comprobada: '+revision+' · '+time);
  }
  function checkError(error){if(error){const e=Error('No se pudo confirmar la sincronización.');e.code=error.code;throw e;}}
- async function remote(uid,transport){const result=await transport.from('mpd_habit_state').select('revision,payload').eq('user_id',uid).maybeSingle();checkError(result.error);const value=result.data??{revision:0,payload:null};if(!Number.isSafeInteger(value.revision)||value.revision<0)throw Error('Revisión remota inválida.');if(value.payload)store.validateHabits(value.payload);return value;}
+ async function remote(uid,transport){const result=await transport.from('mpd_habit_state').select('revision,payload').eq('user_id',uid).maybeSingle();checkError(result.error);const value=result.data??{revision:0,payload:null};if(!Number.isSafeInteger(value.revision)||value.revision<0)throw Error('Revisión remota inválida.');if(value.payload)store.validateHabits(value.payload);
+   if(current(epoch,uid))events.record?.('Lectura completa',value.revision);
+   return value;}
    let snapshot=await store.sync.snapshot();if(!current(epoch,uid))return;
-   if(snapshot.meta.conflict && (snapshot.meta.dirty || snapshot.meta.pending ||
+   if(snapshot.meta.conflict && (snapshot.meta.conflict.sameRevision || snapshot.meta.dirty || snapshot.meta.pending ||
        snapshot.meta.pendingRecovery || snapshot.meta.review || readOnly)){describe(snapshot);return;}
    const transport=await openTransport();if(!current(epoch,uid))return;
-   if (!readOnly && !snapshot.meta.pending && !snapshot.meta.pendingRecovery && !snapshot.meta.review &&
+   if (!verifyContent && !readOnly && !snapshot.meta.pending && !snapshot.meta.pendingRecovery && !snapshot.meta.review &&
        !snapshot.meta.dirty && !snapshot.meta.needsCanonical && snapshot.meta.revision !== null) {
     const result=await transport.from('mpd_habit_state').select('revision').eq('user_id',uid).maybeSingle();
     if(!current(epoch,uid))return;
     checkError(result.error);
     const revision=result.data?.revision ?? 0;
     if(!Number.isSafeInteger(revision)||revision<0)throw Error('Revisión remota inválida.');
+    events.record?.('Revisión remota',revision);
     if(revision===snapshot.meta.revision && !snapshot.meta.conflict) {
       describe(snapshot);
       await confirmed(snapshot);
@@ -76,13 +79,14 @@
    }
    for(let attempts=0;attempts<4;attempts++){
     if(!current(epoch,uid))return;const operation=await store.sync.freeze();if(!current(epoch,uid))return;if(!operation)break;if(operation.protocol!==2||!operation.intent){status('Cola de una versión anterior: exporta los datos y revisa la migración del cliente antes de enviarla.');return;}
+    events.record?.('Envío desde',operation.base);
     const response=await transport.rpc('mpd_commit_habits',{operation_id:operation.id,base_revision:operation.base,document:operation.payload,intent:operation.intent});if(!current(epoch,uid))return;checkError(response.error);
     if(response.data?.status==='rate_limited'){retry(Math.max(60,Number(response.data.retry_after)||60)*1000);status('Guardado localmente · Límite temporal de sincronización. Se reintentará después.');return;}
     if(['deletion_requires_confirmation','goal_clear_requires_confirmation'].includes(response.data?.status)){await store.sync.review(response.data);review(response.data);status('Guardado localmente. Supabase no ha aplicado eliminaciones: revisa y confirma.');return;}
     if(response.data?.status==='restore_required'){status('No se ha enviado: hay hábitos o fechas eliminados. Usa recuperación de versiones para restaurarlos explícitamente.');return;}
     if(response.data?.status==='conflict'){const server={revision:response.data.revision,payload:response.data.payload};if(!server.payload||!Number.isSafeInteger(server.revision))throw Error('Conflicto remoto inválido.');store.validateHabits(server.payload);await store.sync.conflict(server);describe(await store.sync.snapshot());return;}
     if(response.data?.status!=='applied'||!Number.isSafeInteger(response.data.revision)||response.data.revision!==operation.base+1)throw Error('El servidor no confirmó la operación.');
-    await store.sync.ack(operation.id,response.data.revision,response.data.payload);if(current(epoch,uid)&&response.data.payload)await publish();
+    await store.sync.ack(operation.id,response.data.revision,response.data.payload);if(current(epoch,uid)){events.record?.('Envío aceptado',response.data.revision);if(response.data.payload)await publish();}
    }
    if(!current(epoch,uid))return;
    const server=await remote(uid,transport);if(!current(epoch,uid))return;const pulled=await store.sync.pull(server);if(!current(epoch,uid))return;if(pulled==='downloaded')await publish();

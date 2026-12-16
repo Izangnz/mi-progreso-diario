@@ -53,6 +53,19 @@
   }
   // El servidor puede normalizar estadísticas y marcas, no cambiar el contenido confirmado.
   function contentSignature(value){const items=list=>list.map(h=>({id:h.id,name:h.name,done:h.done}));return JSON.stringify({day:value.day,weeklyGoal:value.weeklyGoal,habits:items(value.habits),history:Object.keys(value.history).sort().map(day=>[day,items(value.history[day].habits)])});}
+  // v0.21.4 guardaba el cambio de día aunque no hubiera edición.
+  function matchesSavedDay(local,remote){
+    if(!local)return false;
+    const projected=structuredClone(remote);
+    if(!projected.history[projected.day])projected.history[projected.day]={habits:projected.habits};
+    if(local.day>projected.day && local.day<=date() && !projected.history[local.day]){
+      projected.day=local.day;
+      projected.habits=projected.habits.map(h=>({...h,done:false}));
+      projected.history[local.day]={habits:projected.habits};
+    }
+    return contentSignature(local)===contentSignature(remote) ||
+      contentSignature(local)===contentSignature(projected);
+  }
   const habitFields = ['deletedHabitIds','deletedHistoryDays','deletedHistoryEntries','importedLegacyHashes'];
   function hasHabitData(data) {
     return Boolean(data && (data.habits.length || data.weeklyGoal ||
@@ -95,6 +108,12 @@
       if(meta.pending){done('pending');return;}
       if(meta.revision===remote.revision){
         if(meta.needsCanonical&&remote.payload){validateHabits(remote.payload);if(meta.expectedCore&&contentSignature(remote.payload)!==meta.expectedCore)throw Error('La confirmación remota no coincide con los cambios enviados. Los datos locales se conservan.');if(!meta.dirty)store.put(remote.payload,key(uid,'habits'));else if(data){for(const field of ['deletedHabitIds','deletedHistoryDays','deletedHistoryEntries','importedLegacyHashes'])data[field]=[...new Set([...(data[field]||[]),...(remote.payload[field]||[])])];store.put(data,key(uid,'habits'));}meta.needsCanonical=false;meta.expectedCore=null;store.put(meta,key(uid,'sync'));done('downloaded');return;}
+        // Una revisión igual no basta si un cliente anterior alteró la copia sin marcarla.
+        if(remote.payload && !meta.dirty && !meta.pendingRecovery && !meta.review && !meta.conflict &&
+           !matchesSavedDay(data,remote.payload)){
+          meta.conflict={...remote,sameRevision:true};
+          store.put(meta,key(uid,'sync'));done('conflict');return;
+        }
         done('same');return;
       }
       if (meta.conflict) {

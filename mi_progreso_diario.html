@@ -286,6 +286,10 @@ body:has(#inicio:not([hidden])) #savedStatus:not(.is-error) { margin-bottom:8px;
   <script src="./perfil-foto.js" defer></script>
   <script src="./perfil.js" defer></script>
   <link rel="stylesheet" href="./account.css">
+<style>
+#cloud-sync-summary {display:block;box-sizing:border-box;height:24px;line-height:24px;margin:0 0 8px;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#cloud-sync-summary[data-attention="true"] {color:#ebc484}
+</style>
 </head>
 <body>
 <section id="auth-boot" class="auth-boot" aria-label="Inicio de ProgressMate">
@@ -319,9 +323,9 @@ body:has(#inicio:not([hidden])) #savedStatus:not(.is-error) { margin-bottom:8px;
   </aside>
   <header class="app-header"><h1>Mi Progreso Diario</h1></header>
   <p class="global-save-status" id="savedStatus" role="status">Comprobando datos guardados…</p>
-  <p id="cloud-sync-summary" class="muted" role="status">Guardado en este dispositivo. Cloud Sync está desactivado en esta versión.</p>
+  <p id="cloud-sync-summary" class="muted" role="status">Comprobando cuenta…</p>
   <section id="inicio" class="app-view" aria-labelledby="inicioTitle">
-    <div class="dashboard-heading"><h2 id="inicioTitle" class="view-title" tabindex="-1">Inicio</h2><p class="version-label">Mi Progreso Diario · v0.21.4</p></div>
+    <div class="dashboard-heading"><h2 id="inicioTitle" class="view-title" tabindex="-1">Inicio</h2><p class="version-label">Mi Progreso Diario · v0.21.5</p></div>
     <div class="dashboard-welcome"><p id="greeting" class="dashboard-greeting"></p><p class="sub" id="dateLabel"></p></div>
     <div class="dashboard-grid">
       <section class="card dashboard-today" aria-labelledby="todayTitle">
@@ -494,6 +498,7 @@ body:has(#inicio:not([hidden])) #savedStatus:not(.is-error) { margin-bottom:8px;
     <h2 id="settingsTitle" tabindex="-1">Configuración</h2>
 <aside id="sync-panel" class="card" aria-label="Sincronización de hábitos" hidden>
  <p id="sync-status" role="status" aria-live="polite">Guardado en este dispositivo. Inicia sesión para sincronizar.</p>
+ <details><summary>Diagnóstico de sincronización</summary><p id="sync-trace">Esperando actividad de esta sesión.</p></details>
  <button id="sync-retry" type="button">Sincronizar ahora</button>
  <section id="sync-review" hidden><h3>Confirma las eliminaciones</h3><p id="sync-review-summary"></p><p>La operación todavía no se ha aplicado en Cloud. Exporta antes tus datos si tienes dudas.</p><label><input id="sync-review-consent" type="checkbox">Confirmo que estas eliminaciones son intencionadas.</label><button id="sync-review-accept" type="button" disabled>Confirmar eliminaciones y reintentar</button></section>
  <section id="sync-conflict" hidden><h3>Hay cambios en otro dispositivo</h3><p>No se ha reemplazado ninguna versión. La versión local permanece disponible y la remota no se modificará.</p><p id="sync-conflict-summary"></p><button id="sync-export" type="button">Exportar ambas versiones</button><label><input id="sync-consent" type="checkbox">Conservar la versión remota y archivar mis cambios locales para revisarlos.</label><button id="sync-accept" type="button" disabled>Usar remota y archivar local</button><p>Después puedes volver a aplicar los cambios que necesites. No se combinan listas automáticamente para evitar resucitar hábitos eliminados.</p></section>
@@ -636,7 +641,10 @@ body:has(#inicio:not([hidden])) #savedStatus:not(.is-error) { margin-bottom:8px;
   async function updateState(change) {
     const token=window.MPDUserStorage.epoch();
     try {
-      const next=await window.MPDUserStorage.habits(value=>{prepareDay(value);if(change)change(value);value.history[value.day]=dailyRecord(value.habits);},{userChange:!!change});
+      // Al consultar, proyectar el día en memoria sin alterar la revisión guardada.
+      const apply=value=>{prepareDay(value);if(change)change(value);value.history[value.day]=dailyRecord(value.habits);};
+      const next=await window.MPDUserStorage.habits(change ? apply : undefined,{userChange:!!change});
+      if(!change)apply(next);
       if(token!==window.MPDUserStorage.epoch())return false;
       state=next;dashboardReliable=true;
       document.getElementById('savedStatus').textContent=goalDraftPending ? 'Aviso: el objetivo tiene cambios pendientes de confirmar. Su borrador se conserva.' : window.MPDUserStorage.owner() ? (window.MPDHabitSync?.enabled() ? 'Guardado en este dispositivo. Consulta el estado de Cloud Sync.' : 'Guardado en este dispositivo. Sin sincronización entre dispositivos.') : 'Modo invitado temporal. Inicia sesión para conservar estos cambios; no se asignan datos antiguos automáticamente.';
@@ -646,6 +654,18 @@ body:has(#inicio:not([hidden])) #savedStatus:not(.is-error) { margin-bottom:8px;
   window.addEventListener('mpd-owner-lock',()=>{state=initialState();goalDraftPending=false;dashboardReliable=false;document.getElementById('weeklyGoal').value='';document.getElementById('newHabit').value='';habitCards.clear();habitOperations.clear();habitDesired.clear();document.getElementById('habitsList').replaceChildren();render();});
   window.addEventListener('mpd-owner-ready',()=>refresh());
   window.addEventListener('mpd-imported',()=>refresh());
+  window.addEventListener('mpd-check-view',event=>{
+    let data=event.detail.data;
+    if(data && data.day!==localDate()){
+      data=structuredClone(data);
+      try{prepareDay(data);}catch{return;}
+    }
+    const valid=dashboardReliable && state.day===localDate() &&
+      (!data || (data.day===state.day && data.habits.length===state.habits.length &&
+        data.habits.every((h,i)=>h.id===state.habits[i].id && h.done===state.habits[i].done &&
+          habitCards.get(habitKey(h.id))?.check.checked===h.done)));
+    if(valid)event.preventDefault();
+  });
   window.addEventListener('mpd-habits-pulled',event=>{
     const rendered=refresh();
     event.detail?.waitUntil?.(rendered);
