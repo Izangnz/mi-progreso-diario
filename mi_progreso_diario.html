@@ -10,6 +10,7 @@
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png">
   <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
+  <script src="./streak.js"></script>
   <script src="./user-storage.js"></script>
   <script src="./migration-ui.js" defer></script>
   <script src="./transfer-crypto.js" defer></script>
@@ -275,6 +276,22 @@ body:has(#inicio:not([hidden])) #savedStatus:not(.is-error) { margin-bottom:8px;
   .transfer-actions { display: grid; grid-template-columns: minmax(0, 1fr); }
 }
 
+#todayTitle {display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+@media(max-width:379px){
+  #todayTitle {gap:5px}
+  #todayTitle #streakBadge {display:grid;grid-template-columns:auto auto;gap:0 2px;font-size:11px;line-height:11px}
+  #todayTitle #streakBadge svg {grid-row:1/3}
+  #todayTitle #streakBadge small {font-size:10px}
+  #todayTitle #streakBadge small span {display:none}
+}
+@media(max-width:350px){
+  #todayTitle #streakBadge {margin-right:-32px;position:relative;top:-7px}
+}
+#streakBadge,.day-streak {display:flex;align-items:center;justify-content:center;gap:5px;color:#dfbd7b}
+#streakBadge {font-size:13px;font-weight:650;white-space:nowrap}
+#streakBadge small {font-size:11px;color:#bbb3a5;font-weight:500}
+.day-streak {height:20px;margin-bottom:5px;color:#989388}
+.day-streak svg,#streakBadge svg {width:19px;height:19px;color:#dfbd7b}
 </style>
   <link rel="stylesheet" href="./comunidad.css">
   <script src="./comunidad-datos.js" defer></script>
@@ -325,11 +342,11 @@ body:has(#inicio:not([hidden])) #savedStatus:not(.is-error) { margin-bottom:8px;
   <p class="global-save-status" id="savedStatus" role="status">Comprobando datos guardados…</p>
   <p id="cloud-sync-summary" class="muted" role="status">Comprobando cuenta…</p>
   <section id="inicio" class="app-view" aria-labelledby="inicioTitle">
-    <div class="dashboard-heading"><h2 id="inicioTitle" class="view-title" tabindex="-1">Inicio</h2><p class="version-label">Mi Progreso Diario · v0.21.6</p></div>
+    <div class="dashboard-heading"><h2 id="inicioTitle" class="view-title" tabindex="-1">Inicio</h2><p class="version-label">Mi Progreso Diario · v0.22.0</p></div>
     <div class="dashboard-welcome"><p id="greeting" class="dashboard-greeting"></p><p class="sub" id="dateLabel"></p></div>
     <div class="dashboard-grid">
       <section class="card dashboard-today" aria-labelledby="todayTitle">
-        <div class="dashboard-today-copy"><h2 id="todayTitle">Progreso de hoy</h2><div class="big" id="progressLabel">Comprobando progreso…</div></div>
+        <div class="dashboard-today-copy"><h2 id="todayTitle">Progreso de hoy<span id="streakBadge"></span></h2><div class="big" id="progressLabel">Comprobando progreso…</div></div>
         <span class="muted dashboard-percent" id="percentage">—</span>
         <div class="track" role="progressbar" aria-label="Progreso de hábitos" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progress" hidden><div class="fill" id="progressBar"></div></div>
       </section>
@@ -697,7 +714,22 @@ body:has(#inicio:not([hidden])) #savedStatus:not(.is-error) { margin-bottom:8px;
     const percentage = Math.round(completed/total*100);
     return {kind:percentage===0 ? "zero" : "recorded",label:`${percentage} %`,value:`${percentage}%`,total,completed,percentage};
   }
+  function flame(perfect){
+    return `<svg aria-hidden="true" viewBox="0 0 24 24" fill="${perfect?"currentColor":"none"}" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 22c-4.7 0-8-3.4-8-8 0-2.7 1.4-5.3 3.4-7.3-.1 2.4.7 3.9 1.9 4.7C12 8.6 12.6 5 11.6 2 17 5 20 9.5 20 14c0 4.6-3.4 8-8 8Z"/></svg>`;
+  }
   function renderWeek() {
+    const streak=progressStreak(dashboardReliable?state:{history:{}},localDate());
+    const badge=document.getElementById("streakBadge");
+    badge.innerHTML=dashboardReliable ? flame(streak.days.get(localDate())?.perfect)+streak.current+' d <small><span>· </span>Récord '+streak.best+'</small>' : "";
+    badge.setAttribute("aria-label",`Racha de ${streak.current} días. Récord de ${streak.best} días`);
+    const caption=day=>{
+      const r=streak.days.get(day);
+      if(day>localDate())return "Pendiente";
+      if(!r)return state.history[day]?"Sin datos suficientes para la racha":"Sin registro";
+      if(!r.total)return "Sin hábitos previstos para la racha";
+      const label=r.perfect?"Día perfecto":r.win?"Día de constancia":day===localDate()?"Hoy puedes sumar":"Cada paso cuenta";
+      return `${label} · ${r.done} de ${r.total} previstos · Mín. ${r.minimum}`;
+    };
     const dates = weekDates();
     const keys = dates.map(dateKey);
     if (!keys.includes(selectedDay)) selectedDay = weekOffset===0 ? localDate() : keys[0];
@@ -720,7 +752,12 @@ body:has(#inicio:not([hidden])) #savedStatus:not(.is-error) { margin-bottom:8px;
       const bar=document.createElement("span");bar.className="week-bar";bar.style.height=`${stats.percentage ?? 0}%`;column.append(bar);
       const name=document.createElement("span");name.className="day-name";name.textContent=["Lun","Mar","Mié","Jue","Vie","Sáb","Dom"][i];
       const number=document.createElement("span");number.className="day-number";number.textContent=date.getDate();
-      button.append(value,column,name,number);
+      const mark=document.createElement("span"), r=streak.days.get(key);
+      mark.className="day-streak";mark.setAttribute("aria-hidden","true");
+      mark.innerHTML=r?.win?flame(r.perfect):stats.kind==="future"?"○":"•";
+      button.title=caption(key);
+      button.setAttribute("aria-label",button.getAttribute("aria-label")+". "+button.title);
+      button.append(mark,value,column,name,number);
       button.addEventListener("click",()=>{selectedDay=key;renderWeek();});
       chart.append(button);
       if (focusedDay===key) button.focus({preventScroll:true});
@@ -731,9 +768,10 @@ body:has(#inicio:not([hidden])) #savedStatus:not(.is-error) { margin-bottom:8px;
     title.textContent=new Intl.DateTimeFormat("es-ES",{weekday:"long",day:"numeric",month:"long",year:"numeric"}).format(new Date(selectedDay+"T12:00:00"));
     const result=document.createElement("p");
     result.textContent=stats.total===undefined ? stats.label : stats.total===0 ? "Sin hábitos · 0 completados · 0 en total · Porcentaje: no corresponde" : `${stats.completed} de ${stats.total} hábitos completados · ${stats.percentage} % de cumplimiento`;
-    detail.append(title,result);
+    const status=document.createElement("p");status.textContent=caption(selectedDay);
+    detail.append(title,result,status);
     if(selectedDay===localDate()){
-      const ongoing=document.createElement("p");ongoing.className="muted";ongoing.textContent="Hoy · En curso. El resultado se actualiza con tus hábitos.";detail.append(ongoing);
+      const ongoing=document.createElement("p");ongoing.className="muted";ongoing.textContent="La racha requiere un 80 %. Los hábitos nuevos cuentan desde mañana.";detail.append(ongoing);
     }
   }
   document.getElementById("previousWeek").addEventListener("click",()=>{weekOffset--;renderWeek();});
@@ -832,7 +870,7 @@ felicitacion.hidden = !(
   document.getElementById("habitForm").addEventListener("submit",async event=>{
     event.preventDefault();const input=document.getElementById("newHabit");const name=input.value.trim();if(!name)return;
     const saved = await updateState(next => {
-      next.habits.push({id:Date.now()+Math.random(),name,done:false});
+      next.habits.push({id:"pm:"+next.day+":"+crypto.randomUUID(),name,done:false});
     });
     if (saved && input.value.trim() === name) input.value="";
   });
@@ -889,6 +927,12 @@ felicitacion.hidden = !(
     if (event.key === STORAGE_KEY || event.key === null) refresh();
   });
   // También detecta medianoche si la página permanece visible.
+  function scheduleMidnight(){
+    const now=new Date(), midnight=new Date(now);
+    midnight.setHours(24,0,0,0);
+    setTimeout(()=>{if(state.day!==localDate())refresh();scheduleMidnight();},midnight-now+10);
+  }
+  scheduleMidnight();
   setInterval(()=>{if(!document.hidden && state.day !== localDate())refresh();},30000);
   refresh();
 

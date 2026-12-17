@@ -1,11 +1,11 @@
 /* Candidata Cloud. El worker almacena solo recursos de la aplicación. */
-const VERSION = "0.21.6";
+const VERSION = "0.22.0";
 const CACHE_PREFIX = `mi-progreso-diario:${self.registration.scope}:`;
 const CACHE_NAME = CACHE_PREFIX + VERSION;
 const FILES = [
   "./supabase-sdk-2.49.1.js", "./supabase-config.public.js",
   "./cloud-release.js", "./habit-transport.js", "./sync-engine.js",
-  "./welcome.js", "./legacy-access.js",
+  "./streak.js", "./welcome.js", "./legacy-access.js",
   "./habit-sync.js", "./user-storage.js", "./migration-ui.js", "./domain-transfer.js", "./transfer-crypto.js",
   "./account.js", "./account.css", "./pwa.js",
   "./perfil-datos.js", "./perfil.css", "./perfil-foto.js", "./perfil.js",
