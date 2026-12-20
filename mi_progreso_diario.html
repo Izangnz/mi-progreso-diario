@@ -292,6 +292,10 @@ body:has(#inicio:not([hidden])) #savedStatus:not(.is-error) { margin-bottom:8px;
 #streakBadge small {font-size:11px;color:#bbb3a5;font-weight:500}
 .day-streak {height:20px;margin-bottom:5px;color:#989388}
 .day-streak svg,#streakBadge svg {width:19px;height:19px;color:#dfbd7b}
+ body.guest-mode :is(.footer,#cloud-sync-summary,#sync-status) {display:none!important}
+ .guest-note {font-size:14px;line-height:1.45;color:#ccc;text-align:center;margin:4px auto;max-width:42ch}
+ #viewAllHabits.first-habit {background:#E9D19A;color:#191919;min-height:44px;white-space:normal}
+ .dashboard-pending-card .head:has(.first-habit) {flex-wrap:wrap}
 </style>
   <link rel="stylesheet" href="./comunidad.css">
   <script src="./comunidad-datos.js" defer></script>
@@ -316,6 +320,7 @@ body:has(#inicio:not([hidden])) #savedStatus:not(.is-error) { margin-bottom:8px;
  <div id="auth-boot-actions" class="welcome-actions" hidden>
   <button id="auth-boot-retry" type="button">Reintentar</button>
   <button id="auth-boot-guest" type="button" class="welcome-secondary">Continuar sin cuenta</button>
+ <p class="guest-note">Sin cuenta, tus hábitos solo existen en esta pestaña. Se pierden al recargar, cerrarla o iniciar sesión y no se sincronizan.</p>
   <button id="auth-boot-legacy" type="button" class="welcome-guest">Consultar mis datos anteriores</button>
  </div>
  <noscript>Activa JavaScript para comprobar tu sesión y abrir ProgressMate.</noscript>
@@ -327,6 +332,7 @@ body:has(#inicio:not([hidden])) #savedStatus:not(.is-error) { margin-bottom:8px;
  <p class="welcome-description">Organiza tus hábitos, construye disciplina y conecta con emprendedores y personas que comparten tu mentalidad.</p>
  <div class="welcome-actions"><button id="welcome-signup" type="button">Crear cuenta <span aria-hidden="true">↗</span></button><button id="welcome-signin" type="button" class="welcome-secondary">Iniciar sesión</button></div>
  <button id="welcome-guest" type="button" class="welcome-guest">Continuar explorando sin cuenta</button>
+ <p class="guest-note">Sin cuenta, tus hábitos solo existen en esta pestaña. Se pierden al recargar, cerrarla o iniciar sesión y no se sincronizan.</p>
  <button id="welcome-legacy" type="button" class="welcome-guest">Ver mis hábitos anteriores</button>
  <p class="welcome-note">Los datos anteriores siguen en este dispositivo. Puedes consultarlos y exportarlos antes de decidir si los incorporas a una cuenta.</p>
  </div><p class="welcome-footer">HÁBITOS · DISCIPLINA · PROPÓSITO</p>
@@ -342,7 +348,7 @@ body:has(#inicio:not([hidden])) #savedStatus:not(.is-error) { margin-bottom:8px;
   <p class="global-save-status" id="savedStatus" role="status">Comprobando datos guardados…</p>
   <p id="cloud-sync-summary" class="muted" role="status">Comprobando cuenta…</p>
   <section id="inicio" class="app-view" aria-labelledby="inicioTitle">
-    <div class="dashboard-heading"><h2 id="inicioTitle" class="view-title" tabindex="-1">Inicio</h2><p class="version-label">Mi Progreso Diario · v0.22.0</p></div>
+    <div class="dashboard-heading"><h2 id="inicioTitle" class="view-title" tabindex="-1">Inicio</h2><p class="version-label">Mi Progreso Diario · v0.22.1</p></div>
     <div class="dashboard-welcome"><p id="greeting" class="dashboard-greeting"></p><p class="sub" id="dateLabel"></p></div>
     <div class="dashboard-grid">
       <section class="card dashboard-today" aria-labelledby="todayTitle">
@@ -664,7 +670,7 @@ body:has(#inicio:not([hidden])) #savedStatus:not(.is-error) { margin-bottom:8px;
       if(!change)apply(next);
       if(token!==window.MPDUserStorage.epoch())return false;
       state=next;dashboardReliable=true;
-      document.getElementById('savedStatus').textContent=goalDraftPending ? 'Aviso: el objetivo tiene cambios pendientes de confirmar. Su borrador se conserva.' : window.MPDUserStorage.owner() ? (window.MPDHabitSync?.enabled() ? 'Guardado en este dispositivo. Consulta el estado de Cloud Sync.' : 'Guardado en este dispositivo. Sin sincronización entre dispositivos.') : 'Modo invitado temporal. Inicia sesión para conservar estos cambios; no se asignan datos antiguos automáticamente.';
+      document.getElementById('savedStatus').textContent=goalDraftPending ? 'Aviso: el objetivo tiene cambios pendientes de confirmar. Su borrador se conserva.' : window.MPDUserStorage.owner() ? (window.MPDHabitSync?.enabled() ? 'Guardado en este dispositivo. Consulta el estado de Cloud Sync.' : 'Guardado en este dispositivo. Sin sincronización entre dispositivos.') : 'Modo invitado. Los cambios se pierden al recargar, cerrar la pestaña o iniciar sesión.';
       render();return true;
     }catch(error){if(token!==window.MPDUserStorage.epoch())return false;dashboardReliable=false;document.getElementById('savedStatus').textContent='Aviso: no se ha guardado. '+error.message;render();return false;}
   }
@@ -886,6 +892,10 @@ felicitacion.hidden = !(
     document.getElementById("greeting").textContent=hour<12 ? "Buenos días" : hour<20 ? "Buenas tardes" : "Buenas noches";
     const pending=document.getElementById("pendingHabits");pending.replaceChildren();
     const progress=document.getElementById("progress");
+    const action=document.getElementById("viewAllHabits");
+    const firstHabit=dashboardReliable && !state.habits.length;
+    action.classList.toggle("first-habit",firstHabit);
+    action.textContent=firstHabit ? "Crear mi primer hábito" : "Ir a Hábitos";
     progress.hidden=!dashboardReliable || !state.habits.length;
     document.getElementById("recentActivity").hidden=true;
     if(!dashboardReliable){
@@ -897,12 +907,12 @@ felicitacion.hidden = !(
       return;
     }
     if(!state.habits.length){
-      document.getElementById("progressLabel").textContent="Todavía no tienes hábitos";
+      document.getElementById("progressLabel").textContent="Tu progreso empieza hoy.";
       document.getElementById("percentage").textContent="—";
     }
     const remaining=state.habits.filter(h=>!h.done);
     remaining.slice(0,3).forEach(h=>{const item=document.createElement("li");item.textContent=h.name;pending.append(item);});
-    document.getElementById("pendingStatus").textContent=!state.habits.length ? "Añade tu primer hábito en Hábitos." : !remaining.length ? "Has completado todos los hábitos de hoy." : remaining.length>3 ? `Hay ${remaining.length} pendientes; abre el resumen para consultar hasta tres.` : `${remaining.length} hábitos pendientes.`;
+    document.getElementById("pendingStatus").textContent=!state.habits.length ? "Añade tu primer hábito y empieza a construir tu camino." : !remaining.length ? "Has completado todos los hábitos de hoy." : remaining.length>3 ? `Hay ${remaining.length} pendientes; abre el resumen para consultar hasta tres.` : `${remaining.length} hábitos pendientes.`;
     document.getElementById("goalPreview").textContent=state.weeklyGoal.trim() || "Todavía no has escrito un objetivo.";
     // Vista breve; el texto íntegro y su editor permanecen en el desplegable.
     const goalCharacters=Array.from(state.weeklyGoal.trim());
@@ -948,6 +958,7 @@ felicitacion.hidden = !(
     <form id="cloud-credentials" class="account-form">
       <label>Correo electrónico<input id="cloud-email" type="email" autocomplete="email" required maxlength="254"></label>
       <label>Contraseña<input id="cloud-password" type="password" autocomplete="current-password" required></label>
+      <small id="signupHint" hidden>Mínimo 8 caracteres</small>
       <button type="button" id="cloud-forgot" class="cloud-text">¿Has olvidado tu contraseña?</button>
       <button type="submit" id="cloud-authSubmit" class="cloud-primary" disabled>Iniciar sesión</button>
       <p class="cloud-switch"><span id="cloud-switchPrompt">¿No tienes cuenta?</span> <button type="button" id="cloud-switchAuth" class="cloud-text">Regístrate</button></p>

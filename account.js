@@ -41,6 +41,9 @@
     $('cloud-switchPrompt').textContent = signup ? '¿Ya tienes cuenta?' : '¿No tienes cuenta?';
     $('cloud-switchAuth').textContent = signup ? 'Inicia sesión' : 'Regístrate';
     $('cloud-password').autocomplete = signup ? 'new-password' : 'current-password';
+    $('signupHint').hidden = !signup;
+    if (signup) $('cloud-password').setAttribute('aria-describedby', 'signupHint');
+    else $('cloud-password').removeAttribute('aria-describedby');
     $('cloud-password').minLength = signup ? 8 : 1;
     $('cloud-password').value = '';
     $('cloud-forgot').hidden = signup;
@@ -58,6 +61,7 @@
     }
     dialog.close();
     $('cloud-password').value = ''; $('cloud-newPassword').value = '';
+    if (!user && !$('welcome-panel').hidden) return;
     if (typeof showView === 'function') showView('perfil');
     $('cloud-openAuth').focus();
   }

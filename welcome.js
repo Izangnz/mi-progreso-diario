@@ -3,6 +3,7 @@
  const $=id=>document.getElementById(id),storage=window.MPDUserStorage;
  let state='checking',guest=false,watchdog;
  function paint(){
+  document.body.classList.toggle('guest-mode',guest);
   $('auth-boot').hidden=guest||!['checking','error'].includes(state);
   $('welcome-panel').hidden=guest||state!=='anonymous';
   $('application-shell').hidden=!(guest||state==='authenticated');
