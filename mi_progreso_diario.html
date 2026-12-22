@@ -311,6 +311,25 @@ body:has(#inicio:not([hidden])) #savedStatus:not(.is-error) { margin-bottom:8px;
 #cloud-sync-summary {display:block;box-sizing:border-box;height:24px;line-height:24px;margin:0 0 8px;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #cloud-sync-summary[data-attention="true"] {color:#ebc484}
 </style>
+<style>
+#routine-entry{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:16px 0;padding:14px 16px;border:1px solid #39383a;border-radius:16px;background:#1a1b1f}
+#routine-entry div{flex:1 1 320px}
+#routine-entry h2{font-size:16px;margin:0 0 5px}
+#routine-entry p,#routine-guide p{line-height:1.5;margin:0}
+#routine-entry button,#routine-guide button{min-height:44px;width:auto;font-size:15px;white-space:normal}
+#routine-guide{width:min(94vw,480px);max-height:90vh;max-height:90dvh;padding:clamp(16px,4vw,24px);background:#1b1c20;color:#f5f1e8;border:1px solid #474440;border-radius:20px;overscroll-behavior:contain}
+#routine-guide::backdrop{background:#060709cf}
+#routine-guide h2{font-size:21px;margin:12px 0}
+#routine-guide small{color:#dcc08b;letter-spacing:.08em;font-weight:650}
+#routine-guide .head{gap:6px}
+#routine-guide #routine-next{margin-top:16px;padding:12px 14px;border-left:3px solid #dcc08b;background:#282621;border-radius:4px 12px 12px 4px;overflow-wrap:anywhere}
+#routine-guide #routine-motivation{margin-top:14px;color:#ded6c6;font-size:15px;font-style:italic}
+#routine-next strong{display:block;color:#e6c990;margin-bottom:4px}
+#routine-guide .muted{margin:12px 0}
+#routine-guide .routine-choice{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;margin:8px 0;text-align:left;background:#292a2e;color:#f5f1e8}
+#routine-guide .routine-choice:after{content:"›";font-size:20px;color:#dcc08b}
+#routine-guide button:focus-visible,#routine-entry button:focus-visible{outline:2px solid #dcc08b;outline-offset:2px}
+</style>
 </head>
 <body>
 <section id="auth-boot" class="auth-boot" aria-label="Inicio de ProgressMate">
@@ -348,7 +367,7 @@ body:has(#inicio:not([hidden])) #savedStatus:not(.is-error) { margin-bottom:8px;
   <p class="global-save-status" id="savedStatus" role="status">Comprobando datos guardados…</p>
   <p id="cloud-sync-summary" class="muted" role="status">Comprobando cuenta…</p>
   <section id="inicio" class="app-view" aria-labelledby="inicioTitle">
-    <div class="dashboard-heading"><h2 id="inicioTitle" class="view-title" tabindex="-1">Inicio</h2><p class="version-label">Mi Progreso Diario · v0.22.1</p></div>
+    <div class="dashboard-heading"><h2 id="inicioTitle" class="view-title" tabindex="-1">Inicio</h2><p class="version-label">Mi Progreso Diario · v0.23.0</p></div>
     <div class="dashboard-welcome"><p id="greeting" class="dashboard-greeting"></p><p class="sub" id="dateLabel"></p></div>
     <div class="dashboard-grid">
       <section class="card dashboard-today" aria-labelledby="todayTitle">
@@ -413,6 +432,73 @@ body:has(#inicio:not([hidden])) #savedStatus:not(.is-error) { margin-bottom:8px;
     <p class="week-legend">0 %: ningún hábito completado · —: sin registro · S/H: sin hábitos · ···: día futuro. Hoy aparece subrayado y está en curso.</p>
     <div id="weekDetail" class="week-detail" aria-live="polite" aria-atomic="true"></div>
   </section>
+  <aside id="routine-entry" aria-labelledby="routine-title">
+    <div><h2 id="routine-title">¿Te está costando mantener tu rutina?</h2>
+    <p class="muted">Si necesitas reorganizar tus hábitos, podemos ayudarte a encontrar un pequeño paso para continuar.</p></div>
+    <button type="button" class="secondary-action" aria-haspopup="dialog">Revisar mi rutina</button>
+  </aside>
+  <dialog id="routine-guide" aria-labelledby="routine-step">
+    <div class="head"><small>MI RUTINA</small><button type="button" class="secondary-action" id="routine-close">Cerrar</button></div>
+    <h2 tabindex="-1" id="routine-step">¿Qué te está costando?</h2>
+    <div id="routine-options"></div>
+    <p hidden id="routine-tip"></p>
+    <p hidden id="routine-next"><strong>Tu siguiente paso</strong><span id="routine-action"></span></p>
+    <p hidden id="routine-motivation"></p>
+    <p class="muted">Estas recomendaciones son orientativas. No sustituyen tus decisiones personales ni el asesoramiento profesional.</p>
+    <button hidden type="button" class="secondary-action" id="routine-back">Volver a las opciones</button>
+  </dialog>
+  <script>
+  (() => {
+    const guide = document.getElementById('routine-guide');
+    const part = name => guide.querySelector('#routine-' + name);
+    const options = part('options');
+    const heading = part('step');
+    const initial = heading.textContent;
+    const tips = [
+      ['No tengo tiempo',
+       'No siempre necesitas más tiempo, sino organizar mejor el que tienes. Revisa tu día y busca un momento realista para tus hábitos, aunque sea diferente al que habías planeado.',
+       'Elige un hábito, reserva un momento concreto para hacerlo mañana y prepara lo que necesites. Si tu horario cambia, adapta el plan en lugar de abandonarlo.',
+       'Cada pequeño espacio que encuentras para tus objetivos cuenta.'],
+      ['Tengo demasiados hábitos',
+       'Querer mejorar en varias áreas está bien, pero intentar cambiarlo todo a la vez puede resultar agotador. No necesitas cumplir diez objetivos para demostrar que estás avanzando.',
+       'Identifica tus dos hábitos más importantes y dales prioridad durante los próximos días. Reorganiza o reduce el resto si es necesario.',
+       'Avanzar en lo importante vale más que intentar abarcarlo todo.'],
+      ['Me cuesta mantener la constancia',
+       'Unos días difíciles no eliminan todo tu progreso. A veces el problema no es la falta de ganas, sino intentar mantener una rutina que no encaja con tu situación actual.',
+       'Elige un hábito sencillo y vincúlalo a algo que ya haces cada día, como después de desayunar o al llegar a casa. Concéntrate en repetirlo, no en recuperar días perdidos.',
+       'La constancia también se construye aprendiendo a volver.'],
+      ['No sé por dónde empezar',
+       'Cuando tienes un objetivo grande, es normal no saber cuál debería ser el primer movimiento. No necesitas tener todo el camino preparado para comenzar.',
+       'Define qué quieres conseguir y divídelo en una primera acción pequeña y concreta que puedas hacer hoy. Cuando la completes, decide cuál será la siguiente.',
+       'No necesitas verlo todo claro. Solo necesitas identificar el primer paso.'],
+    ];
+    function display(choice) {
+      heading.textContent = choice ? choice[0] : initial;
+      options.hidden = !!choice;
+      part('motivation').hidden = part('next').hidden = part('tip').hidden = part('back').hidden = !choice;
+      part('tip').textContent = choice ? choice[1] : '';
+      part('action').textContent = choice ? choice[2] : '';
+      part('motivation').textContent = choice ? choice[3] : '';
+      guide.scrollTop = 0;
+      if (guide.open) heading.focus({preventScroll:true});
+    }
+    for (const choice of tips) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'routine-choice';
+      button.textContent = choice[0];
+      button.onclick = () => display(choice);
+      options.append(button);
+    }
+    document.querySelector('#routine-entry button').onclick = () => {
+      display();
+      guide.showModal();
+    };
+    part('back').onclick = () => display();
+    part('close').onclick = () => guide.close();
+    window.addEventListener('pagehide', () => guide.close());
+  })();
+  </script>
   </section>
   <section id="podcasts" class="app-view" aria-labelledby="podcastsTitle" hidden>
     <h2 id="podcastsTitle" class="view-title">Podcasts</h2><button type="button" id="podcastsBack" class="secondary-action">Volver a Inicio</button>
